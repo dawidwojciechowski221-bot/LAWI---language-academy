@@ -9,10 +9,15 @@ let currentPath = null;
 let currentProfile = null;
 let lessonState = null;
 
-const views = ["login", "setup", "dashboard", "lesson", "summary"];
+let isAdmin = false;
+const views = ["login", "setup", "dashboard", "lesson", "summary", "accounts", "password"];
 function show(name) {
   for (const v of views) $(`view-${v}`).classList.toggle("hidden", v !== name);
+  const inApp = ["setup", "dashboard", "summary", "accounts", "password"].includes(name);
   $("btn-logout").classList.toggle("hidden", name === "login");
+  $("btn-password").classList.toggle("hidden", !inApp);
+  $("btn-accounts").classList.toggle("hidden", !inApp || !isAdmin);
+  window.scrollTo(0, 0);
 }
 
 async function init() {
@@ -41,7 +46,7 @@ $("form-login").addEventListener("submit", async (e) => {
 $("btn-logout").addEventListener("click", async () => {
   await endLesson(true);
   await supabase.auth.signOut();
-  session = null;
+  session = null; isAdmin = false; adminChecked = false;
   show("login");
 });
 
@@ -61,14 +66,38 @@ async function loadHome() {
   $("dash-level").textContent = currentPath.level;
 
   const { data: last } = await supabase
-    .from("lessons").select("started_at, duration_seconds, mode")
+    .from("lessons").select("started_at, duration_seconds, mode, summary")
     .eq("path_id", currentPath.id).eq("status", "completed")
     .order("started_at", { ascending: false }).limit(1);
   $("dash-last").textContent = last?.length
-    ? `Ostatnia lekcja: ${new Date(last[0].started_at).toLocaleString("pl-PL")} (${Math.round((last[0].duration_seconds || 0) / 60)} min)`
+    ? `${new Date(last[0].started_at).toLocaleString("pl-PL")} (${Math.round((last[0].duration_seconds || 0) / 60)} min)`
     : "Brak odbytych lekcji.";
+  $("dash-summary").textContent = last?.[0]?.summary || "";
+  $("card-last").classList.toggle("hidden", !last?.length);
+  if (!adminChecked) {
+    adminChecked = true;
+    const { data: adm } = await supabase.rpc("is_admin");
+    isAdmin = adm === true;
+  }
   show("dashboard");
   loadCost().catch(() => {});
+  loadStats().catch(() => {});
+}
+
+let adminChecked = false;
+
+async function loadStats() {
+  const pid = currentPath.id;
+  const [prog, vocab, mist] = await Promise.all([
+    supabase.from("progress").select("minutes_studied, lessons_completed").eq("path_id", pid),
+    supabase.from("vocabulary").select("id", { count: "exact", head: true }).eq("path_id", pid),
+    supabase.from("mistakes").select("id", { count: "exact", head: true }).eq("path_id", pid),
+  ]);
+  const rows = prog.data || [];
+  $("st-lessons").textContent = rows.reduce((a, r) => a + (r.lessons_completed || 0), 0);
+  $("st-minutes").textContent = rows.reduce((a, r) => a + (r.minutes_studied || 0), 0);
+  $("st-words").textContent = vocab.count ?? 0;
+  $("st-mistakes").textContent = mist.count ?? 0;
 }
 
 async function loadCost() {
@@ -100,6 +129,61 @@ $("form-setup").addEventListener("submit", async (e) => {
   } catch (err) {
     $("setup-error").textContent = "Nie udało się zapisać: " + (err.message || err);
   }
+});
+
+// ---------- accounts / password ----------
+document.querySelectorAll("[data-back]").forEach((b) => b.addEventListener("click", () => loadHome()));
+$("btn-password").addEventListener("click", () => {
+  $("pw-new").value = $("pw-new2").value = ""; $("pw-msg").textContent = ""; $("pw-msg").className = "error";
+  show("password");
+});
+$("form-password").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = $("pw-msg");
+  if ($("pw-new").value !== $("pw-new2").value) { msg.className = "error"; msg.textContent = "Hasła nie są takie same."; return; }
+  const { error } = await supabase.auth.updateUser({ password: $("pw-new").value });
+  if (error) { msg.className = "error"; msg.textContent = "Nie udało się zmienić hasła: " + error.message; return; }
+  msg.className = "error ok"; msg.textContent = "Hasło zmienione.";
+  $("pw-new").value = $("pw-new2").value = "";
+});
+
+async function renderAccounts() {
+  const { data, error } = await supabase.rpc("admin_list_users");
+  const ul = $("acc-list"); ul.innerHTML = "";
+  if (error) { $("acc-msg").className = "error"; $("acc-msg").textContent = error.message; return; }
+  for (const u of data) {
+    const li = document.createElement("li");
+    const label = document.createElement("span");
+    label.textContent = u.email;
+    if (u.is_admin) { const t = document.createElement("span"); t.className = "tag"; t.textContent = "admin"; label.appendChild(t); }
+    li.appendChild(label);
+    if (!u.is_admin) {
+      const b = document.createElement("button");
+      b.className = "danger"; b.textContent = "Odbierz dostęp";
+      b.addEventListener("click", async () => {
+        if (!confirm(`Odebrać dostęp: ${u.email}? Dane tej osoby zostaną w bazie.`)) return;
+        const { error: err } = await supabase.rpc("admin_remove_user", { p_email: u.email });
+        if (err) { $("acc-msg").className = "error"; $("acc-msg").textContent = err.message; return; }
+        renderAccounts();
+      });
+      li.appendChild(b);
+    }
+    ul.appendChild(li);
+  }
+}
+$("btn-accounts").addEventListener("click", async () => {
+  $("acc-msg").textContent = ""; $("acc-msg").className = "error";
+  show("accounts");
+  await renderAccounts();
+});
+$("form-account").addEventListener("submit", async (e) => {
+  e.preventDefault();
+  const msg = $("acc-msg");
+  const { error } = await supabase.rpc("admin_add_user", { p_email: $("acc-email").value, p_password: $("acc-password").value });
+  if (error) { msg.className = "error"; msg.textContent = error.message; return; }
+  msg.className = "error ok"; msg.textContent = `Dodano konto: ${$("acc-email").value.trim().toLowerCase()}`;
+  $("acc-email").value = $("acc-password").value = "";
+  renderAccounts();
 });
 
 // ---------- lesson ----------

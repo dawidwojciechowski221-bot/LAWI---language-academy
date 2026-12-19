@@ -10,8 +10,7 @@
     "SUPABASE_URL": "https://ojtcqwrsmzgxurhivnqf.supabase.co",
     "SUPABASE_ANON_KEY": "sb_publishable_2em42-uxrxOwIrQ-5xhZdw_vZKtR86z",
     "REALTIME_MODEL": "gpt-realtime-2.1",
-    "MAX_LESSON_MINUTES": "35",
-    "ALLOWED_EMAILS": ""
+    "MAX_LESSON_MINUTES": "35"
   }
   // Secrets (set in the Cloudflare dashboard, never in this file):
   //   OPENAI_API_KEY

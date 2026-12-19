@@ -77,13 +77,12 @@ async function authenticate(request, env) {
   if (!res.ok) throw new HttpError(401, "Invalid session");
   const user = await res.json();
 
-  const allowed = (env.ALLOWED_EMAILS || "")
-    .split(",")
-    .map((s) => s.trim().toLowerCase())
-    .filter(Boolean);
-  if (allowed.length && !allowed.includes((user.email || "").toLowerCase())) {
-    throw new HttpError(403, "This account is not allowed");
-  }
+  // Access list lives in the database (table app_users, managed by admins in the app).
+  // RLS lets each user read only their own row, so no row means no access.
+  const rows = await fetch(`${env.SUPABASE_URL}/rest/v1/app_users?select=email`, {
+    headers: { apikey: env.SUPABASE_ANON_KEY, Authorization: `Bearer ${jwt}` },
+  }).then((r) => (r.ok ? r.json() : []));
+  if (!rows.length) throw new HttpError(403, "This account is not allowed");
   return { jwt, user };
 }
 

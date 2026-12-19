@@ -5,31 +5,39 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
   <meta name="theme-color" content="#0b1020" />
   <title>Lawi Language Academy</title>
+  <link rel="icon" type="image/svg+xml" href="/logo.svg" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="stylesheet" href="/style.css" />
 </head>
 <body>
   <main id="app">
     <header class="top">
-      <div class="brand">Lawi <span>Language Academy</span></div>
-      <button id="btn-logout" class="ghost hidden">Wyloguj</button>
+      <div class="brand"><img src="/logo.svg" alt="" class="logo" /><div><b>Lawi</b><span>Language Academy</span></div></div>
+      <nav class="nav">
+        <button id="btn-accounts" class="ghost hidden">Konta</button>
+        <button id="btn-password" class="ghost hidden">Hasło</button>
+        <button id="btn-logout" class="ghost hidden">Wyloguj</button>
+      </nav>
     </header>
 
     <!-- Login -->
-    <section id="view-login" class="card hidden">
-      <h1>Zaloguj się</h1>
-      <p class="muted">Prywatna akademia językowa.</p>
+    <section id="view-login" class="card hero hidden">
+      <img src="/logo.svg" alt="Lawi" class="hero-logo" />
+      <h1>Witaj w Lawi</h1>
+      <p class="muted">Prywatna akademia językowa z lektorem głosowym.</p>
       <form id="form-login">
         <label>E-mail <input type="email" id="login-email" required autocomplete="email" /></label>
         <label>Hasło <input type="password" id="login-password" required autocomplete="current-password" /></label>
-        <button type="submit" class="primary">Zaloguj</button>
+        <button type="submit" class="primary wide">Zaloguj</button>
         <p id="login-error" class="error"></p>
       </form>
     </section>
 
-    <!-- Onboarding: first profile + language -->
+    <!-- Onboarding -->
     <section id="view-setup" class="card hidden">
-      <h1>Nowy uczeń i język</h1>
+      <h1>Pierwsze kroki</h1>
+      <p class="muted">Podaj imię i wybierz język. Poziom możesz później skorygować.</p>
       <form id="form-setup">
         <label>Imię ucznia <input id="setup-name" required maxlength="40" /></label>
         <label>Język nauki
@@ -41,13 +49,13 @@
             <option value="fr">Francuski</option>
           </select>
         </label>
-        <label>Poziom (nauczyciel może go później skorygować)
+        <label>Poziom
           <select id="setup-level">
             <option>A0</option><option>A1</option><option>A2</option>
             <option>B1</option><option>B2</option><option>C1</option><option>C2</option>
           </select>
         </label>
-        <button type="submit" class="primary">Zapisz</button>
+        <button type="submit" class="primary wide">Zapisz i zaczynamy</button>
         <p id="setup-error" class="error"></p>
       </form>
     </section>
@@ -62,8 +70,12 @@
           </div>
           <div class="level" id="dash-level"></div>
         </div>
-        <p class="muted" id="dash-last">Brak odbytych lekcji.</p>
-        <p class="muted" id="dash-cost"></p>
+        <div class="stats">
+          <div><b id="st-lessons">0</b><span>lekcji</span></div>
+          <div><b id="st-minutes">0</b><span>minut</span></div>
+          <div><b id="st-words">0</b><span>słówek</span></div>
+          <div><b id="st-mistakes">0</b><span>błędów</span></div>
+        </div>
         <div class="actions">
           <button id="btn-start-guided" class="primary">Rozpocznij lekcję (30 min)</button>
           <button id="btn-start-free" class="secondary">Swobodna rozmowa</button>
@@ -72,6 +84,12 @@
           <input id="dash-topic" maxlength="120" placeholder="np. praca, zakupy, urząd, podróże" />
         </label>
         <p id="dash-error" class="error"></p>
+        <p class="muted small" id="dash-cost"></p>
+      </div>
+      <div class="card" id="card-last">
+        <h2>Ostatnia lekcja</h2>
+        <p class="muted small" id="dash-last">Brak odbytych lekcji.</p>
+        <p id="dash-summary"></p>
       </div>
     </section>
 
@@ -85,7 +103,7 @@
           </div>
           <div class="right">
             <div class="timer" id="lesson-timer">00:00</div>
-            <div class="muted" id="lesson-cost">≈ $0.00</div>
+            <div class="muted small" id="lesson-cost">≈ $0.00</div>
           </div>
         </div>
         <div id="transcript" class="transcript" aria-live="polite"></div>
@@ -111,6 +129,38 @@
         <h2>Nowe słówka</h2>
         <ul id="sum-vocab" class="list"></ul>
         <div class="actions"><button id="btn-sum-back" class="primary">Wróć</button></div>
+      </div>
+    </section>
+
+    <!-- Accounts (admin) -->
+    <section id="view-accounts" class="hidden">
+      <div class="card">
+        <h1>Konta</h1>
+        <p class="muted">Osoby z dostępem do aplikacji. Każda ma własnych uczniów, postępy i lekcje.</p>
+        <ul id="acc-list" class="list accounts"></ul>
+        <h2>Dodaj konto</h2>
+        <form id="form-account">
+          <label>E-mail <input type="email" id="acc-email" required autocomplete="off" /></label>
+          <label>Hasło startowe (min. 8 znaków) <input type="text" id="acc-password" required minlength="8" autocomplete="off" /></label>
+          <p class="muted small">Przekaż je tej osobie, ona zmieni je sobie przyciskiem „Hasło”.</p>
+          <button type="submit" class="primary wide">Dodaj konto</button>
+          <p id="acc-msg" class="error"></p>
+        </form>
+        <div class="actions"><button class="secondary" data-back>Wróć</button></div>
+      </div>
+    </section>
+
+    <!-- Change password -->
+    <section id="view-password" class="hidden">
+      <div class="card">
+        <h1>Zmień hasło</h1>
+        <form id="form-password">
+          <label>Nowe hasło (min. 8 znaków) <input type="password" id="pw-new" required minlength="8" autocomplete="new-password" /></label>
+          <label>Powtórz hasło <input type="password" id="pw-new2" required minlength="8" autocomplete="new-password" /></label>
+          <button type="submit" class="primary wide">Zapisz hasło</button>
+          <p id="pw-msg" class="error"></p>
+        </form>
+        <div class="actions"><button class="secondary" data-back>Wróć</button></div>
       </div>
     </section>
   </main>
