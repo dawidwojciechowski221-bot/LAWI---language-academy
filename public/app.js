@@ -9,7 +9,7 @@ let currentPath = null;
 let currentProfile = null;
 let lessonState = null;
 
-const views = ["login", "setup", "dashboard", "lesson"];
+const views = ["login", "setup", "dashboard", "lesson", "summary"];
 function show(name) {
   for (const v of views) $(`view-${v}`).classList.toggle("hidden", v !== name);
   $("btn-logout").classList.toggle("hidden", name === "login");
@@ -68,6 +68,20 @@ async function loadHome() {
     ? `Ostatnia lekcja: ${new Date(last[0].started_at).toLocaleString("pl-PL")} (${Math.round((last[0].duration_seconds || 0) / 60)} min)`
     : "Brak odbytych lekcji.";
   show("dashboard");
+  loadCost().catch(() => {});
+}
+
+async function loadCost() {
+  const since = new Date(); since.setDate(1); since.setHours(0, 0, 0, 0);
+  const { data } = await supabase.from("usage_log").select("cost_usd, created_at").gte("created_at", since.toISOString());
+  const today = new Date().toDateString();
+  let d = 0, m = 0;
+  for (const r of data || []) {
+    const c = Number(r.cost_usd) || 0;
+    m += c;
+    if (new Date(r.created_at).toDateString() === today) d += c;
+  }
+  $("dash-cost").textContent = `Koszt API (szac.): dziś $${d.toFixed(2)}, w tym miesiącu $${m.toFixed(2)}`;
 }
 
 $("form-setup").addEventListener("submit", async (e) => {
@@ -92,12 +106,103 @@ $("form-setup").addEventListener("submit", async (e) => {
 $("btn-start-guided").addEventListener("click", () => startLesson("guided"));
 $("btn-start-free").addEventListener("click", () => startLesson("free"));
 $("btn-end").addEventListener("click", () => endLesson(false));
-$("btn-mute").addEventListener("click", () => {
+$("btn-pause").addEventListener("click", () => togglePause());
+$("btn-talk").addEventListener("click", () => toggleTalk());
+$("btn-mode").addEventListener("click", () => {
   if (!lessonState) return;
-  const track = lessonState.stream.getAudioTracks()[0];
-  track.enabled = !track.enabled;
-  $("btn-mute").textContent = track.enabled ? "Wycisz mikrofon" : "Włącz mikrofon";
+  lessonState.manual = !lessonState.manual;
+  try { localStorage.setItem("lawi-manual", lessonState.manual ? "1" : "0"); } catch {}
+  if (lessonState.speaking) finishTalk(false);
+  applyMode();
 });
+$("btn-sum-back").addEventListener("click", () => loadHome());
+document.addEventListener("keydown", (e) => {
+  if (e.code === "Space" && lessonState && !["INPUT", "TEXTAREA", "SELECT"].includes(document.activeElement?.tagName)) {
+    e.preventDefault();
+    toggleTalk();
+  }
+});
+
+const send = (obj) => { try { if (lessonState?.dc.readyState === "open") lessonState.dc.send(JSON.stringify(obj)); } catch {} };
+const setMic = (on) => { const t = lessonState?.stream.getAudioTracks()[0]; if (t) t.enabled = on; };
+
+// Manual mode = the learner says explicitly when a turn starts and ends (no cut-offs while thinking).
+// Auto mode = semantic VAD with low eagerness (waits longer before answering).
+function applyMode() {
+  const st = lessonState; if (!st) return;
+  st.speaking = false;
+  send({ type: "session.update", session: { type: "realtime", audio: { input: {
+    turn_detection: st.manual ? null : { type: "semantic_vad", eagerness: "low" },
+  } } } });
+  setMic(!st.manual && !st.paused);
+  $("btn-mode").textContent = st.manual ? "Tryb: ręczny" : "Tryb: automatyczny";
+  renderTalk();
+}
+
+function renderTalk() {
+  const st = lessonState; if (!st) return;
+  const b = $("btn-talk");
+  b.classList.toggle("hidden", !st.manual);
+  b.disabled = st.paused;
+  b.classList.toggle("live", st.speaking);
+  b.textContent = st.speaking ? "Skończyłem mówić" : "Mów";
+  $("talk-hint").textContent = st.manual
+    ? (st.speaking ? "Słucham… myśl spokojnie, kliknij (lub Spacja), gdy skończysz." : "Kliknij (lub Spacja), gdy chcesz odpowiedzieć. Nauczyciel poczeka.")
+    : "Tryb automatyczny: nauczyciel czeka dłużej, ale może odpowiedzieć w przerwie.";
+}
+
+function interruptTeacher() {
+  if (lessonState?.teacherActive) send({ type: "response.cancel" });
+  send({ type: "output_audio_buffer.clear" });
+}
+
+function toggleTalk() {
+  const st = lessonState; if (!st || !st.manual || st.paused) return;
+  if (!st.speaking) {
+    interruptTeacher();
+    send({ type: "input_audio_buffer.clear" });
+    setMic(true);
+    st.speaking = true;
+    renderTalk();
+  } else {
+    finishTalk(true);
+  }
+}
+
+function finishTalk(respond) {
+  const st = lessonState; if (!st) return;
+  setMic(false);
+  st.speaking = false;
+  if (respond) {
+    send({ type: "input_audio_buffer.commit" });
+    send({ type: "response.create" });
+  } else {
+    send({ type: "input_audio_buffer.clear" });
+  }
+  renderTalk();
+}
+
+function togglePause() {
+  const st = lessonState; if (!st) return;
+  if (!st.paused) {
+    st.paused = true;
+    st.pausedAt = Date.now();
+    if (st.speaking) finishTalk(false);
+    setMic(false);
+    interruptTeacher();
+    if (!st.manual) send({ type: "session.update", session: { type: "realtime", audio: { input: { turn_detection: null } } } });
+    $("btn-pause").textContent = "Wznów";
+    $("lesson-status").textContent = "Pauza";
+  } else {
+    st.pausedTotal += Date.now() - st.pausedAt;
+    st.paused = false;
+    $("btn-pause").textContent = "Pauza";
+    $("lesson-status").textContent = "Rozmawiasz z nauczycielem";
+    applyMode();
+    send({ type: "response.create", response: { instructions: "Uczeń wrócił z krótkiej pauzy. W jednym zdaniu nawiąż do ostatniego pytania lub tematu i poczekaj na jego odpowiedź." } });
+  }
+  renderTalk();
+}
 
 function addMessage(role, text) {
   const el = document.createElement("div");
@@ -133,7 +238,8 @@ async function startLesson(mode) {
     $("lesson-mode").textContent = mode === "guided" ? "Lekcja prowadzona" : "Swobodna rozmowa";
     $("lesson-status").textContent = "Łączenie…";
     $("lesson-status").classList.add("pulse");
-    $("btn-mute").textContent = "Wycisz mikrofon";
+    $("btn-pause").textContent = "Pauza";
+    $("lesson-cost").textContent = "≈ $0.00";
     show("lesson");
 
     const pc = new RTCPeerConnection();
@@ -147,13 +253,19 @@ async function startLesson(mode) {
       id: info.lesson_id, pc, dc, stream, audio,
       startedAt: Date.now(), pending: [], teacherEl: null, ending: false,
       maxMs: info.max_minutes * 60_000,
+      rates: info.rates,
+      manual: (() => { try { return localStorage.getItem("lawi-manual") !== "0"; } catch { return true; } })(),
+      speaking: false, paused: false, pausedAt: 0, pausedTotal: 0, teacherActive: false,
+      usage: { audio_in: 0, text_in: 0, audio_out: 0, text_out: 0 },
     };
+    setMic(false); // nothing is sent until the mode is applied
     lessonState.timer = setInterval(tick, 1000);
     lessonState.flush = setInterval(flushMessages, 5000);
 
     dc.addEventListener("open", () => {
       // Quick turns for conversation; the teacher speaks first.
       dc.send(JSON.stringify({ type: "session.update", session: { type: "realtime", reasoning: { effort: "minimal" } } }));
+      applyMode();
       dc.send(JSON.stringify({ type: "response.create" }));
       $("lesson-status").textContent = "Rozmawiasz z nauczycielem";
       $("lesson-status").classList.remove("pulse");
@@ -204,16 +316,39 @@ function onEvent(ev) {
       }
       lessonState.teacherEl = null;
       break;
+    case "response.created":
+      lessonState.teacherActive = true;
+      break;
+    case "response.done": {
+      lessonState.teacherActive = false;
+      const u = ev.response?.usage;
+      if (u) {
+        const U = lessonState.usage;
+        U.audio_in += u.input_token_details?.audio_tokens || 0;
+        U.text_in += u.input_token_details?.text_tokens || 0;
+        U.audio_out += u.output_token_details?.audio_tokens || 0;
+        U.text_out += u.output_token_details?.text_tokens || 0;
+        $("lesson-cost").textContent = "≈ $" + costOf(U, lessonState.rates).toFixed(2);
+      }
+      break;
+    }
     case "error":
+      if (["response_cancel_not_active", "input_audio_buffer_commit_empty"].includes(ev.error?.code)) break;
       console.warn("Realtime error", ev.error);
       $("lesson-error").textContent = ev.error?.message || "Błąd sesji głosowej.";
       break;
   }
 }
 
+const costOf = (u, r) => (u.audio_in * r.audio_in + u.audio_out * r.audio_out + u.text_in * r.text_in + u.text_out * r.text_out) / 1e6;
+function activeMs() {
+  const st = lessonState;
+  return Date.now() - st.startedAt - st.pausedTotal - (st.paused ? Date.now() - st.pausedAt : 0);
+}
+
 function tick() {
   if (!lessonState) return;
-  const elapsed = Date.now() - lessonState.startedAt;
+  const elapsed = activeMs();
   const s = Math.floor(elapsed / 1000);
   $("lesson-timer").textContent = `${String(Math.floor(s / 60)).padStart(2, "0")}:${String(s % 60).padStart(2, "0")}`;
   if (elapsed >= lessonState.maxMs) endLesson(false); // hard cap protects the API budget
@@ -239,12 +374,37 @@ async function cleanup() {
 
 async function endLesson(silent) {
   if (!lessonState) return;
-  lessonState.ending = true;
-  const id = lessonState.id;
+  const st = lessonState;
+  st.ending = true;
+  const id = st.id;
+  const payload = { usage: st.usage, active_seconds: Math.round(activeMs() / 1000) };
   await flushMessages();
   await cleanup();
-  try { await api(`/api/lessons/${id}/end`); } catch {}
-  if (!silent) await loadHome();
+  if (silent) { try { await api(`/api/lessons/${id}/end`, payload); } catch {} return; }
+
+  $("sum-meta").textContent = "";
+  $("sum-text").textContent = "Zapisuję lekcję i przygotowuję podsumowanie…";
+  $("sum-mistakes").innerHTML = ""; $("sum-vocab").innerHTML = "";
+  show("summary");
+  try {
+    const r = await api(`/api/lessons/${id}/end`, payload);
+    const a = r.analysis;
+    $("sum-meta").textContent = `Czas: ${Math.max(1, Math.round(r.duration_seconds / 60))} min · koszt ≈ $${Number(r.cost_usd).toFixed(2)}`;
+    $("sum-text").textContent = a?.summary || "Za mało materiału na podsumowanie (lekcja była bardzo krótka).";
+    for (const m of a?.mistakes || []) {
+      const li = document.createElement("li");
+      li.textContent = `„${m.original}” → „${m.correction || "?"}”${m.explanation ? ` – ${m.explanation}` : ""}`;
+      $("sum-mistakes").appendChild(li);
+    }
+    for (const v of a?.vocabulary || []) {
+      const li = document.createElement("li");
+      li.textContent = `${v.term} – ${v.translation || ""}${v.example ? ` (${v.example})` : ""}`;
+      $("sum-vocab").appendChild(li);
+    }
+    if (!(a?.mistakes || []).length) { const li = document.createElement("li"); li.textContent = "Brak zapisanych błędów."; $("sum-mistakes").appendChild(li); }
+  } catch (err) {
+    $("sum-text").textContent = "Lekcja zakończona, ale nie udało się zapisać podsumowania: " + (err.message || err);
+  }
 }
 
 window.addEventListener("beforeunload", () => { if (lessonState) endLesson(true); });

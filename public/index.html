@@ -63,6 +63,7 @@
           <div class="level" id="dash-level"></div>
         </div>
         <p class="muted" id="dash-last">Brak odbytych lekcji.</p>
+        <p class="muted" id="dash-cost"></p>
         <div class="actions">
           <button id="btn-start-guided" class="primary">Rozpocznij lekcję (30 min)</button>
           <button id="btn-start-free" class="secondary">Swobodna rozmowa</button>
@@ -82,14 +83,34 @@
             <div class="muted" id="lesson-mode"></div>
             <div class="status" id="lesson-status">Łączenie…</div>
           </div>
-          <div class="timer" id="lesson-timer">00:00</div>
+          <div class="right">
+            <div class="timer" id="lesson-timer">00:00</div>
+            <div class="muted" id="lesson-cost">≈ $0.00</div>
+          </div>
         </div>
         <div id="transcript" class="transcript" aria-live="polite"></div>
+        <button id="btn-talk" class="talk">Mów</button>
+        <p class="muted hint" id="talk-hint"></p>
         <div class="actions">
-          <button id="btn-mute" class="secondary">Wycisz mikrofon</button>
+          <button id="btn-pause" class="secondary">Pauza</button>
+          <button id="btn-mode" class="secondary">Tryb: ręczny</button>
           <button id="btn-end" class="danger">Zakończ lekcję</button>
         </div>
         <p id="lesson-error" class="error"></p>
+      </div>
+    </section>
+
+    <!-- Summary -->
+    <section id="view-summary" class="hidden">
+      <div class="card">
+        <h1>Podsumowanie lekcji</h1>
+        <p class="muted" id="sum-meta"></p>
+        <p id="sum-text"></p>
+        <h2>Błędy do poprawy</h2>
+        <ul id="sum-mistakes" class="list"></ul>
+        <h2>Nowe słówka</h2>
+        <ul id="sum-vocab" class="list"></ul>
+        <div class="actions"><button id="btn-sum-back" class="primary">Wróć</button></div>
       </div>
     </section>
   </main>

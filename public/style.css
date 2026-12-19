@@ -43,3 +43,13 @@ button.ghost { background: transparent; color: var(--muted); padding: 8px 10px; 
 .msg.student { background: #1d2f5c; border: 1px solid #2c4585; align-self: flex-end; }
 .pulse { animation: pulse 1.6s ease-in-out infinite; }
 @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: .55; } }
+
+/* lesson controls */
+.right { text-align: right; }
+.talk { width: 100%; margin-top: 14px; padding: 22px 16px; font-size: 1.15rem; font-weight: 600; border-radius: 14px; border: 1px solid #c9a45c; background: linear-gradient(180deg,#d4b06a,#b88f45); color: #10172b; cursor: pointer; }
+.talk.live { background: linear-gradient(180deg,#5b8cff,#3a67d8); border-color: #7aa2ff; color: #fff; animation: pulse 1.4s ease-in-out infinite; }
+.talk:disabled { opacity: .45; cursor: default; animation: none; }
+.hint { text-align: center; margin: 6px 0 0; font-size: .85rem; }
+.list { padding-left: 18px; margin: 6px 0 14px; }
+.list li { margin-bottom: 8px; }
+#view-summary h2 { font-size: 1rem; margin: 18px 0 4px; color: #c9a45c; }

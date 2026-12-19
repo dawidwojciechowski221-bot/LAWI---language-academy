@@ -58,7 +58,7 @@ async function handleApi(request, env, url) {
     const [, lessonId, action] = m;
     return action === "messages"
       ? saveMessages(request, env, auth, lessonId)
-      : endLesson(env, auth, lessonId);
+      : endLesson(request, env, auth, lessonId);
   }
 
   throw new HttpError(404, "Not found");
@@ -147,7 +147,7 @@ async function startSession(request, env, { jwt, user }) {
         audio: {
           input: {
             transcription: { model: "gpt-4o-mini-transcribe", language: lang.iso },
-            turn_detection: { type: "server_vad", silence_duration_ms: 600 },
+            turn_detection: null, // the client picks manual (push-to-talk) or semantic VAD
           },
           output: { voice: "marin" },
         },
@@ -165,6 +165,7 @@ async function startSession(request, env, { jwt, user }) {
     client_secret: secret.value,
     model: env.REALTIME_MODEL || "gpt-realtime-2.1",
     max_minutes: Number(env.MAX_LESSON_MINUTES || 35),
+    rates: RATES,
   });
 }
 
@@ -221,17 +222,187 @@ async function saveMessages(request, env, { jwt }, lessonId) {
   return json({ saved: rows.length });
 }
 
-async function endLesson(env, { jwt }, lessonId) {
-  const [lesson] = await sb(env, jwt, `lessons?id=eq.${lessonId}&select=started_at,status`);
+// USD per 1M tokens (gpt-realtime family list prices; cached-input discount ignored,
+// so the figure is a slight over-estimate).
+const RATES = { audio_in: 32, audio_out: 64, text_in: 4, text_out: 16 };
+const SUMMARY_RATES = { in: 0.4, out: 1.6 }; // rough gpt-4.1-mini class pricing
+
+function realtimeCost(u = {}) {
+  const n = (k) => Math.max(0, Number(u[k]) || 0);
+  return (
+    (n("audio_in") * RATES.audio_in + n("audio_out") * RATES.audio_out +
+      n("text_in") * RATES.text_in + n("text_out") * RATES.text_out) / 1e6
+  );
+}
+
+async function endLesson(request, env, { jwt }, lessonId) {
+  const body = await request.json().catch(() => ({}));
+  const [lesson] = await sb(env, jwt, `lessons?id=eq.${lessonId}&select=started_at,status,mode,topic,path_id,learning_paths(language,level,profile_id)`);
   if (!lesson) throw new HttpError(404, "Lesson not found");
+  if (lesson.status === "completed") return json({ already_done: true });
+
   const endedAt = new Date();
-  const seconds = Math.max(0, Math.round((endedAt - new Date(lesson.started_at)) / 1000));
+  const wall = Math.max(0, Math.round((endedAt - new Date(lesson.started_at)) / 1000));
+  const seconds = Math.min(wall, Math.max(0, Math.round(Number(body.active_seconds) || wall)));
+  const path = lesson.learning_paths;
+  const usage = body.usage || {};
+  const rtCost = realtimeCost(usage);
+
+  const messages = await sb(env, jwt, `messages?lesson_id=eq.${lessonId}&select=role,content&order=id.asc&limit=400`);
+  const studentTurns = messages.filter((m) => m.role === "student").length;
+
+  let analysis = null;
+  let summaryCost = 0;
+  if (studentTurns >= 2) {
+    try {
+      const r = await analyzeLesson(env, { path, messages });
+      analysis = r.analysis;
+      summaryCost = r.cost;
+    } catch (err) {
+      console.error("analysis failed", String(err));
+    }
+  }
+
   await sb(env, jwt, `lessons?id=eq.${lessonId}`, {
     method: "PATCH",
-    body: JSON.stringify({ status: "completed", ended_at: endedAt.toISOString(), duration_seconds: seconds }),
+    body: JSON.stringify({
+      status: "completed",
+      ended_at: endedAt.toISOString(),
+      duration_seconds: seconds,
+      summary: analysis?.summary || null,
+    }),
     headers: { Prefer: "return=minimal" },
   });
-  return json({ duration_seconds: seconds });
+
+  const saved = { mistakes: 0, vocabulary: 0, grammar: 0 };
+  if (analysis) {
+    const pathId = lesson.path_id;
+    const mistakes = (analysis.mistakes || []).filter((x) => x?.original).slice(0, 15);
+    if (mistakes.length) {
+      await sb(env, jwt, "mistakes", {
+        method: "POST",
+        headers: { Prefer: "return=minimal" },
+        body: JSON.stringify(mistakes.map((x) => ({
+          path_id: pathId, lesson_id: lessonId,
+          category: str(x.category, 40), original: str(x.original, 300),
+          correction: str(x.correction, 300), explanation: str(x.explanation, 500),
+        }))),
+      });
+      saved.mistakes = mistakes.length;
+    }
+
+    const vocab = (analysis.vocabulary || []).filter((x) => x?.term).slice(0, 25);
+    for (const v of vocab) {
+      const term = str(v.term, 120);
+      const existing = await sb(env, jwt, `vocabulary?path_id=eq.${pathId}&term=eq.${encodeURIComponent(term)}&select=id,times_seen`);
+      if (existing.length) {
+        await sb(env, jwt, `vocabulary?id=eq.${existing[0].id}`, {
+          method: "PATCH", headers: { Prefer: "return=minimal" },
+          body: JSON.stringify({ times_seen: (existing[0].times_seen || 1) + 1 }),
+        });
+      } else {
+        await sb(env, jwt, "vocabulary", {
+          method: "POST", headers: { Prefer: "return=minimal" },
+          body: JSON.stringify({ path_id: pathId, term, translation: str(v.translation, 200), example: str(v.example, 300) }),
+        });
+      }
+      saved.vocabulary++;
+    }
+
+    const topics = (analysis.grammar_topics || []).filter((x) => x?.topic).slice(0, 8);
+    for (const g of topics) {
+      const topic = str(g.topic, 120);
+      const mastery = Math.min(5, Math.max(0, Math.round(Number(g.mastery) || 0)));
+      const existing = await sb(env, jwt, `grammar_topics?path_id=eq.${pathId}&topic=eq.${encodeURIComponent(topic)}&select=id`);
+      const row = { mastery, last_practiced_at: endedAt.toISOString() };
+      if (existing.length) {
+        await sb(env, jwt, `grammar_topics?id=eq.${existing[0].id}`, { method: "PATCH", headers: { Prefer: "return=minimal" }, body: JSON.stringify(row) });
+      } else {
+        await sb(env, jwt, "grammar_topics", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify({ path_id: pathId, topic, ...row }) });
+      }
+      saved.grammar++;
+    }
+
+  }
+
+  // progress for today
+  const day = endedAt.toISOString().slice(0, 10);
+  const minutes = Math.round(seconds / 60);
+  const [prog] = await sb(env, jwt, `progress?path_id=eq.${lesson.path_id}&day=eq.${day}&select=id,minutes_studied,words_learned,lessons_completed`);
+  if (prog) {
+    await sb(env, jwt, `progress?id=eq.${prog.id}`, {
+      method: "PATCH", headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({
+        minutes_studied: prog.minutes_studied + minutes,
+        words_learned: prog.words_learned + saved.vocabulary,
+        lessons_completed: prog.lessons_completed + 1,
+      }),
+    });
+  } else {
+    await sb(env, jwt, "progress", {
+      method: "POST", headers: { Prefer: "return=minimal" },
+      body: JSON.stringify({ path_id: lesson.path_id, day, minutes_studied: minutes, words_learned: saved.vocabulary, lessons_completed: 1 }),
+    });
+  }
+
+  // cost log
+  const rows = [{
+    profile_id: path.profile_id, lesson_id: lessonId, provider: "openai",
+    model: env.REALTIME_MODEL || "gpt-realtime-2.1", seconds,
+    input_tokens: Math.round((usage.audio_in || 0) + (usage.text_in || 0)),
+    output_tokens: Math.round((usage.audio_out || 0) + (usage.text_out || 0)),
+    cost_usd: Number(rtCost.toFixed(4)),
+  }];
+  if (summaryCost) {
+    rows.push({ profile_id: path.profile_id, lesson_id: lessonId, provider: "openai", model: "lesson-analysis", seconds: 0, input_tokens: 0, output_tokens: 0, cost_usd: Number(summaryCost.toFixed(4)) });
+  }
+  await sb(env, jwt, "usage_log", { method: "POST", headers: { Prefer: "return=minimal" }, body: JSON.stringify(rows) });
+
+  return json({
+    duration_seconds: seconds,
+    cost_usd: Number((rtCost + summaryCost).toFixed(3)),
+    analysis,
+    saved,
+  });
+}
+
+const str = (v, n) => (v == null ? null : String(v).slice(0, n));
+
+async function analyzeLesson(env, { path, messages }) {
+  const lang = LANGUAGES[path.language] || LANGUAGES.nb;
+  const transcript = messages
+    .map((m) => `${m.role === "student" ? "UCZEŃ" : "NAUCZYCIEL"}: ${m.content}`)
+    .join("\n")
+    .slice(-24000);
+
+  const system = `Analizujesz transkrypt lekcji języka ${lang.english} (poziom ucznia ${path.level}), prowadzonej dla Polaka. Zwróć WYŁĄCZNIE JSON o kształcie:
+{"summary": string (2-4 zdania po polsku: czego dotyczyła lekcja, co poszło dobrze, nad czym pracować),
+ "mistakes": [{"original": string (dokładnie to, co powiedział uczeń), "correction": string, "category": "gramatyka"|"słownictwo"|"szyk zdania"|"wymowa/zapis"|"inne", "explanation": string (po polsku, 1 zdanie)}],
+ "vocabulary": [{"term": string (w języku docelowym, forma podstawowa), "translation": string (po polsku), "example": string (krótkie zdanie w języku docelowym)}],
+ "grammar_topics": [{"topic": string (po polsku), "mastery": 0-5}],
+ "level_suggestion": string|null}
+Uwzględniaj tylko prawdziwe błędy ucznia widoczne w transkrypcie (transkrypcja mowy bywa niedokładna, więc pomijaj wątpliwe literówki). Słownictwo: tylko nowe lub trudne słowa, które pojawiły się na lekcji, maks. 15.`;
+
+  const models = [env.SUMMARY_MODEL || "gpt-4.1-mini", "gpt-4o-mini"];
+  let lastErr;
+  for (const model of models) {
+    const res = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${env.OPENAI_API_KEY}`, "Content-Type": "application/json" },
+      body: JSON.stringify({
+        model,
+        response_format: { type: "json_object" },
+        messages: [{ role: "system", content: system }, { role: "user", content: transcript }],
+      }),
+    });
+    if (!res.ok) { lastErr = `${model}: ${res.status} ${await res.text()}`; continue; }
+    const data = await res.json();
+    const analysis = JSON.parse(data.choices[0].message.content);
+    const u = data.usage || {};
+    const cost = ((u.prompt_tokens || 0) * SUMMARY_RATES.in + (u.completion_tokens || 0) * SUMMARY_RATES.out) / 1e6;
+    return { analysis, cost };
+  }
+  throw new Error(lastErr);
 }
 
 async function sha256Hex(text) {
