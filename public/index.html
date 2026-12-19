@@ -1,0 +1,98 @@
+<!doctype html>
+<html lang="pl">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+  <meta name="theme-color" content="#0b1020" />
+  <title>Lawi Language Academy</title>
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <main id="app">
+    <header class="top">
+      <div class="brand">Lawi <span>Language Academy</span></div>
+      <button id="btn-logout" class="ghost hidden">Wyloguj</button>
+    </header>
+
+    <!-- Login -->
+    <section id="view-login" class="card hidden">
+      <h1>Zaloguj się</h1>
+      <p class="muted">Prywatna akademia językowa.</p>
+      <form id="form-login">
+        <label>E-mail <input type="email" id="login-email" required autocomplete="email" /></label>
+        <label>Hasło <input type="password" id="login-password" required autocomplete="current-password" /></label>
+        <button type="submit" class="primary">Zaloguj</button>
+        <p id="login-error" class="error"></p>
+      </form>
+    </section>
+
+    <!-- Onboarding: first profile + language -->
+    <section id="view-setup" class="card hidden">
+      <h1>Nowy uczeń i język</h1>
+      <form id="form-setup">
+        <label>Imię ucznia <input id="setup-name" required maxlength="40" /></label>
+        <label>Język nauki
+          <select id="setup-language">
+            <option value="nb">Norweski (bokmål)</option>
+            <option value="en">Angielski</option>
+            <option value="de">Niemiecki</option>
+            <option value="es">Hiszpański</option>
+            <option value="fr">Francuski</option>
+          </select>
+        </label>
+        <label>Poziom (nauczyciel może go później skorygować)
+          <select id="setup-level">
+            <option>A0</option><option>A1</option><option>A2</option>
+            <option>B1</option><option>B2</option><option>C1</option><option>C2</option>
+          </select>
+        </label>
+        <button type="submit" class="primary">Zapisz</button>
+        <p id="setup-error" class="error"></p>
+      </form>
+    </section>
+
+    <!-- Dashboard -->
+    <section id="view-dashboard" class="hidden">
+      <div class="card">
+        <div class="row">
+          <div>
+            <div class="muted" id="dash-profile"></div>
+            <h1 id="dash-language"></h1>
+          </div>
+          <div class="level" id="dash-level"></div>
+        </div>
+        <p class="muted" id="dash-last">Brak odbytych lekcji.</p>
+        <div class="actions">
+          <button id="btn-start-guided" class="primary">Rozpocznij lekcję (30 min)</button>
+          <button id="btn-start-free" class="secondary">Swobodna rozmowa</button>
+        </div>
+        <label class="topic">Temat (opcjonalnie)
+          <input id="dash-topic" maxlength="120" placeholder="np. praca, zakupy, urząd, podróże" />
+        </label>
+        <p id="dash-error" class="error"></p>
+      </div>
+    </section>
+
+    <!-- Lesson -->
+    <section id="view-lesson" class="hidden">
+      <div class="card lesson">
+        <div class="row">
+          <div>
+            <div class="muted" id="lesson-mode"></div>
+            <div class="status" id="lesson-status">Łączenie…</div>
+          </div>
+          <div class="timer" id="lesson-timer">00:00</div>
+        </div>
+        <div id="transcript" class="transcript" aria-live="polite"></div>
+        <div class="actions">
+          <button id="btn-mute" class="secondary">Wycisz mikrofon</button>
+          <button id="btn-end" class="danger">Zakończ lekcję</button>
+        </div>
+        <p id="lesson-error" class="error"></p>
+      </div>
+    </section>
+  </main>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
